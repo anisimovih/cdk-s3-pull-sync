@@ -253,3 +253,44 @@ test('plan does not retry listing order errors or timeouts', () => {
   expect(noRetry).toBeLessThan(general);
   expect(JSON.stringify(retry)).not.toContain('States.ALL');
 });
+
+test('sizes plan and report functions for large runs', () => {
+  const template = synth();
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 's3_pull_sync.plan.handler', MemorySize: 1769, Timeout: 900,
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 's3_pull_sync.report.handler', MemorySize: 1024, Timeout: 900,
+  });
+});
+
+test('functions default to INFO application logs', () => {
+  const functions = Object.values(synth({ deleteExtraneous: true }).findResources('AWS::Lambda::Function'))
+    .filter((r: any) => r.Properties.Handler?.startsWith('s3_pull_sync.'));
+  expect(functions).toHaveLength(4);
+  for (const fn of functions) {
+    expect(fn.Properties.LoggingConfig).toMatchObject({ LogFormat: 'JSON', ApplicationLogLevel: 'INFO' });
+  }
+});
+
+test('work bucket aborts incomplete multipart uploads', () => {
+  synth().hasResourceProperties('AWS::S3::Bucket', {
+    LifecycleConfiguration: {
+      Rules: [Match.objectLike({ AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } })],
+    },
+  });
+});
+
+test('delete worker may only delete current objects under the target prefix', () => {
+  const stmts = statements(policiesFor(synth({ deleteExtraneous: true }), /SyncDeleteWorkerServiceRole/));
+  const s3Actions = stmts.flatMap(actionsOf).filter((a) => a.startsWith('s3:'));
+  expect(s3Actions).toEqual(['s3:DeleteObject']);
+  const del = stmts.find((s) => actionsOf(s).includes('s3:DeleteObject'));
+  expect(JSON.stringify(del.Resource)).toContain('/vendor/*');
+});
+
+test('rejects maxConcurrency outside 1..10000', () => {
+  expect(() => synth({ maxConcurrency: 0 })).toThrow(/maxConcurrency/);
+  expect(() => synth({ maxConcurrency: 10001 })).toThrow(/maxConcurrency/);
+  expect(() => synth({ maxConcurrency: 10000 })).not.toThrow();
+});

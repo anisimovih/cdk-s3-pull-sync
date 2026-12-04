@@ -53,7 +53,7 @@ export interface S3PullSyncProps {
    * @default false
    */
   readonly deleteExtraneous?: boolean;
-  /** Maximum parallel copy batches. @default 100 */
+  /** Maximum parallel copy batches (1-10000). @default 100 */
   readonly maxConcurrency?: number;
   /** Keys per copy worker invocation (1-1000). @default 25 */
   readonly copyBatchSize?: number;
@@ -80,8 +80,8 @@ export class S3PullSync extends Construct {
     if (!Token.isUnresolved(copyBatchSize) && (copyBatchSize < 1 || copyBatchSize > 1000)) {
       throw new Error(`copyBatchSize must be between 1 and 1000, got ${copyBatchSize}`);
     }
-    if (!Token.isUnresolved(maxConcurrency) && maxConcurrency < 1) {
-      throw new Error(`maxConcurrency must be at least 1, got ${maxConcurrency}`);
+    if (!Token.isUnresolved(maxConcurrency) && (maxConcurrency < 1 || maxConcurrency > 10000)) {
+      throw new Error(`maxConcurrency must be between 1 and 10000, got ${maxConcurrency}`);
     }
 
     if (props.scheduleEnabled === false && props.schedule) {
@@ -99,7 +99,7 @@ export class S3PullSync extends Construct {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
-      lifecycleRules: [{ expiration: Duration.days(14) }],
+      lifecycleRules: [{ expiration: Duration.days(14), abortIncompleteMultipartUploadAfter: Duration.days(1) }],
       removalPolicy: RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
@@ -127,17 +127,19 @@ export class S3PullSync extends Construct {
         }),
         environment,
         loggingFormat: lambda.LoggingFormat.JSON,
+        applicationLogLevelV2: lambda.ApplicationLogLevel.INFO,
         logGroup: new logs.LogGroup(this, `${name}Logs`, { retention, removalPolicy: RemovalPolicy.DESTROY }),
         ...opts,
       });
 
     const planFn = makeFunction('Plan', 'plan', {
       timeout: Duration.minutes(15),
-      memorySize: 1024,
+      // 1769 MB is one full vCPU: the two listing threads and the merge-join run in parallel.
+      memorySize: 1769,
       ephemeralStorageSize: Size.gibibytes(2),
     });
     const copyFn = makeFunction('CopyWorker', 'copy_worker', { timeout: Duration.minutes(15), memorySize: 1024 });
-    const reportFn = makeFunction('Report', 'report', { timeout: Duration.minutes(5), memorySize: 512 });
+    const reportFn = makeFunction('Report', 'report', { timeout: Duration.minutes(15), memorySize: 1024 });
     const deleteFn = deleteExtraneous
       ? makeFunction('DeleteWorker', 'delete_worker', { timeout: Duration.minutes(5), memorySize: 256 })
       : undefined;
@@ -152,7 +154,11 @@ export class S3PullSync extends Construct {
     workBucket.grantPut(planFn, 'runs/*');
     props.target.bucket.grantPut(copyFn, `${targetPrefix}*`);
     if (deleteFn) {
-      props.target.bucket.grantDelete(deleteFn, `${targetPrefix}*`);
+      // Only s3:DeleteObject: the worker deletes current objects, never specific versions.
+      deleteFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['s3:DeleteObject'],
+        resources: [props.target.bucket.arnForObjects(`${targetPrefix}*`)],
+      }));
     }
     workBucket.grantRead(reportFn, 'results/*');
     workBucket.grantRead(reportFn, 'runs/*');
