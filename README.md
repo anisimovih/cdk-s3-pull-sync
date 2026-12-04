@@ -41,6 +41,8 @@ S3PullSync(self, "VendorSync",
 )
 ```
 
+Set `scheduleEnabled: false` to create no schedule and start executions yourself. Passing `schedule` together with `scheduleEnabled: false` throws an error.
+
 S3-compatible sources (Cloudflare R2, Wasabi, MinIO, Backblaze B2) work through `endpointUrl`. This is best effort: it is tested on AWS S3 only.
 
 ## How it works
