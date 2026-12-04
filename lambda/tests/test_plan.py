@@ -60,9 +60,51 @@ def test_plan_removes_temp_files_when_listing_fails(aws, monkeypatch, tmp_path):
         raise ListingOrderError("out of order")
         yield  # pragma: no cover
 
-    monkeypatch.setattr(plan, "iter_entries", broken_listing)
+    monkeypatch.setattr(plan, "iter_entry_pages", broken_listing)
 
     with pytest.raises(ListingOrderError):
         plan.handler({"runId": "run-4"}, FakeContext())
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_plan_ignores_source_folder_marker(aws, monkeypatch):
+    monkeypatch.setenv("TARGET_PREFIX", "")
+    aws.put_object(Bucket="source-bucket", Key="in/", Body=b"")
+    aws.put_object(Bucket="source-bucket", Key="in/a.txt", Body=b"x")
+
+    result = plan.handler({"runId": "run-5"}, FakeContext())
+
+    assert result["copyCount"] == 1
+    assert read_jsonl(aws, "runs/run-5/copy.jsonl") == [{"key": "in/a.txt", "size": 1}]
+
+
+def test_plan_never_deletes_target_folder_marker(aws, monkeypatch):
+    monkeypatch.setenv("DELETE_EXTRANEOUS", "true")
+    aws.put_object(Bucket="target-bucket", Key="out/", Body=b"")
+    aws.put_object(Bucket="target-bucket", Key="out/extra.txt", Body=b"x")
+
+    result = plan.handler({"runId": "run-6"}, FakeContext())
+
+    assert result["deleteCount"] == 1
+    assert read_jsonl(aws, "runs/run-6/delete.jsonl") == [{"key": "out/extra.txt"}]
+
+
+def test_plan_lists_source_and_target_concurrently(aws, monkeypatch):
+    import threading
+
+    aws.put_object(Bucket="source-bucket", Key="in/a.txt", Body=b"x")
+    aws.put_object(Bucket="target-bucket", Key="out/b.txt", Body=b"x")
+    listing_threads = []
+    original = plan.iter_entry_pages
+
+    def recording_pages(client, bucket, prefix, *args, **kwargs):
+        listing_threads.append((bucket, threading.current_thread() is threading.main_thread()))
+        yield from original(client, bucket, prefix, *args, **kwargs)
+
+    monkeypatch.setattr(plan, "iter_entry_pages", recording_pages)
+
+    result = plan.handler({"runId": "run-7"}, FakeContext())
+
+    assert result["copyCount"] == 1
+    assert sorted(listing_threads) == [("source-bucket", False), ("target-bucket", False)]

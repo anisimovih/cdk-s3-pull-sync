@@ -1,8 +1,10 @@
 import logging
+from contextlib import closing
+from itertools import chain
 
 from . import clients
 from .diff import diff
-from .listing import iter_entries
+from .listing import iter_entry_pages, prefetch
 from .manifest import JsonlManifest
 
 logger = logging.getLogger()
@@ -20,13 +22,16 @@ def handler(event, context):
         JsonlManifest(work_s3, cfg.work_bucket, copy_key) as copy_manifest,
         JsonlManifest(work_s3, cfg.work_bucket, delete_key) as delete_manifest,
     ):
-        source = iter_entries(clients.source_s3(), cfg.source_bucket, cfg.source_prefix)
-        target = iter_entries(clients.target_s3(), cfg.target_bucket, cfg.target_prefix)
-        for kind, entry in diff(source, target, cfg.delete_extraneous):
-            if kind == "copy":
-                copy_manifest.write({"key": entry.key, "size": entry.size})
-            else:
-                delete_manifest.write({"key": entry.key})
+        # List both sides concurrently: each listing fills a small page queue in its own thread
+        # while the merge-join below consumes them, so Plan time is the slower listing, not the sum.
+        source = prefetch(iter_entry_pages(clients.source_s3(), cfg.source_bucket, cfg.source_prefix))
+        target = prefetch(iter_entry_pages(clients.target_s3(), cfg.target_bucket, cfg.target_prefix))
+        with closing(source), closing(target):
+            for kind, entry in diff(chain.from_iterable(source), chain.from_iterable(target), cfg.delete_extraneous):
+                if kind == "copy":
+                    copy_manifest.write({"key": entry.key, "size": entry.size})
+                else:
+                    delete_manifest.write({"key": entry.key})
 
         copy_manifest.upload()
         delete_manifest.upload()
