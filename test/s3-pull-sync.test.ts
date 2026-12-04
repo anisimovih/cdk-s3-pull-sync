@@ -181,3 +181,75 @@ test('rejects schedule together with scheduleEnabled false', () => {
   expect(() => synth({ scheduleEnabled: false, schedule: events.Schedule.rate(Duration.hours(2)) }))
     .toThrow(/scheduleEnabled/);
 });
+
+describe('distributed maps', () => {
+  const states = () => parseDefinition(synth({ deleteExtraneous: true })).States;
+
+  test('write compact JSONL results', () => {
+    const s = states();
+    for (const map of [s.Copy, s.Delete]) {
+      expect(map.ResultWriter.WriterConfig).toEqual({ OutputType: 'JSONL', Transformation: 'COMPACT' });
+    }
+  });
+
+  test('bound batch input size below the state payload limit', () => {
+    const s = states();
+    expect(s.Copy.ItemBatcher.MaxInputBytesPerBatch).toBe(200 * 1024);
+    expect(s.Delete.ItemBatcher.MaxInputBytesPerBatch).toBe(200 * 1024);
+    expect(s.Delete.ItemBatcher.MaxItemsPerBatch).toBe(1000);
+  });
+
+  test('keep zero tolerated failures for map-level errors', () => {
+    const s = states();
+    for (const map of [s.Copy, s.Delete]) {
+      // CDK omits the field when it equals the service default of 0.
+      expect(map.ToleratedFailurePercentage ?? 0).toBe(0);
+      expect(map.ToleratedFailureCount).toBeUndefined();
+    }
+  });
+
+  test.each([
+    ['Copy', 'CopyBatch', 'CopyBatchFailed'],
+    ['Delete', 'DeleteBatch', 'DeleteBatchFailed'],
+  ])('%s map turns a failed batch into per-key failures', (map, task, fallback) => {
+    const processor = states()[map].ItemProcessor.States;
+    expect(processor[task].Catch).toEqual([
+      { ErrorEquals: ['States.ALL'], ResultPath: '$.error', Next: fallback },
+    ]);
+    expect(processor[fallback]).toEqual({
+      Type: 'Pass',
+      Parameters: {
+        failedBatch: { 'items.$': '$.Items', 'error.$': '$.error.Error', 'cause.$': '$.error.Cause' },
+      },
+      End: true,
+    });
+  });
+
+  test('batch tasks retry throttling with full jitter', () => {
+    const s = states();
+    for (const [map, task] of [['Copy', 'CopyBatch'], ['Delete', 'DeleteBatch']]) {
+      expect(s[map].ItemProcessor.States[task].Retry).toContainEqual({
+        ErrorEquals: ['Lambda.TooManyRequestsException'],
+        IntervalSeconds: 2,
+        MaxAttempts: 6,
+        BackoffRate: 2,
+        MaxDelaySeconds: 60,
+        JitterStrategy: 'FULL',
+      });
+    }
+  });
+});
+
+test('plan does not retry listing order errors or timeouts', () => {
+  const retry: any[] = parseDefinition(synth()).States.Plan.Retry;
+  const noRetry = retry.findIndex((r) => r.ErrorEquals.includes('ListingOrderError'));
+  const general = retry.findIndex((r) => r.ErrorEquals.includes('States.TaskFailed'));
+  expect(retry[noRetry]).toEqual({ ErrorEquals: ['ListingOrderError'], MaxAttempts: 0 });
+  expect(retry[general]).toEqual({
+    ErrorEquals: ['States.TaskFailed'], IntervalSeconds: 10, MaxAttempts: 2, BackoffRate: 2,
+  });
+  // Step Functions applies the first matching retrier, and States.TaskFailed also matches ListingOrderError.
+  expect(noRetry).toBeGreaterThanOrEqual(0);
+  expect(noRetry).toBeLessThan(general);
+  expect(JSON.stringify(retry)).not.toContain('States.ALL');
+});

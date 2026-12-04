@@ -19,9 +19,39 @@ export interface DefinitionProps {
 const THROTTLE_RETRY: sfn.RetryProps = {
   errors: ['Lambda.TooManyRequestsException'],
   interval: Duration.seconds(2),
-  maxAttempts: 3,
+  maxAttempts: 6,
   backoffRate: 2,
+  maxDelay: Duration.seconds(60),
+  jitterStrategy: sfn.JitterType.FULL,
 };
+
+/** Keeps a batch under the 256 KiB state payload limit even with 1 KiB keys. */
+const MAX_BATCH_INPUT_BYTES = 200 * 1024;
+
+/** Child execution outputs only, one JSON object per line, so Report can stream them. */
+const COMPACT_JSONL = new sfn.WriterConfig({
+  outputType: sfn.OutputType.JSONL,
+  transformation: sfn.Transformation.COMPACT,
+});
+
+/**
+ * Runs a worker for one batch. If the batch fails after retries (Lambda crash, timeout),
+ * its keys are returned as a failedBatch so Report alerts on them and the other batches keep going.
+ */
+function batchProcessor(scope: Construct, id: string, fn: lambda.IFunction): sfn.IChainable {
+  const task = new tasks.LambdaInvoke(scope, `${id}Batch`, { lambdaFunction: fn, payloadResponseOnly: true });
+  task.addRetry(THROTTLE_RETRY);
+  task.addCatch(new sfn.Pass(scope, `${id}BatchFailed`, {
+    parameters: {
+      failedBatch: {
+        items: sfn.JsonPath.listAt('$.Items'),
+        error: sfn.JsonPath.stringAt('$.error.Error'),
+        cause: sfn.JsonPath.stringAt('$.error.Cause'),
+      },
+    },
+  }), { errors: [sfn.Errors.ALL], resultPath: '$.error' });
+  return task;
+}
 
 export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.IChainable {
   // A library cannot rely on consumer feature flags: DistributedMap only renders
@@ -59,7 +89,9 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
     payloadResponseOnly: true,
     resultPath: '$.plan',
   });
-  plan.addRetry({ errors: [sfn.Errors.ALL], interval: Duration.seconds(10), maxAttempts: 2, backoffRate: 2 });
+  // A misordered listing will not fix itself and a 15-minute timeout would only repeat.
+  plan.addRetry({ errors: ['ListingOrderError'], maxAttempts: 0 });
+  plan.addRetry({ errors: [sfn.Errors.TASKS_FAILED], interval: Duration.seconds(10), maxAttempts: 2, backoffRate: 2 });
 
   const report = new tasks.LambdaInvoke(scope, 'Report', {
     lambdaFunction: props.reportFn,
@@ -81,19 +113,18 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
         bucket: props.workBucket,
         key: sfn.JsonPath.stringAt('$.plan.deleteManifestKey'),
       }),
-      itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: 1000 }),
-      resultWriterV2: new sfn.ResultWriterV2({ bucket: props.workBucket, prefix: 'results/delete' }),
+      itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: 1000, maxInputBytesPerBatch: MAX_BATCH_INPUT_BYTES }),
+      resultWriterV2: new sfn.ResultWriterV2({
+        bucket: props.workBucket,
+        prefix: 'results/delete',
+        writerConfig: COMPACT_JSONL,
+      }),
       maxConcurrency: 10,
       toleratedFailurePercentage: 0,
       mapExecutionType: sfn.StateMachineType.STANDARD,
       resultPath: '$.results.delete',
     });
-    const deleteTask = new tasks.LambdaInvoke(scope, 'DeleteBatch', {
-      lambdaFunction: props.deleteFn,
-      payloadResponseOnly: true,
-    });
-    deleteTask.addRetry(THROTTLE_RETRY);
-    deleteMap.itemProcessor(deleteTask);
+    deleteMap.itemProcessor(batchProcessor(scope, 'Delete', props.deleteFn));
     deleteMap.next(report);
     afterCopy = new sfn.Choice(scope, 'HasDeletes')
       .when(sfn.Condition.numberGreaterThan('$.plan.deleteCount', 0), deleteMap)
@@ -105,19 +136,21 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
       bucket: props.workBucket,
       key: sfn.JsonPath.stringAt('$.plan.copyManifestKey'),
     }),
-    itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: props.copyBatchSize }),
-    resultWriterV2: new sfn.ResultWriterV2({ bucket: props.workBucket, prefix: 'results/copy' }),
+    itemBatcher: new sfn.ItemBatcher({
+      maxItemsPerBatch: props.copyBatchSize,
+      maxInputBytesPerBatch: MAX_BATCH_INPUT_BYTES,
+    }),
+    resultWriterV2: new sfn.ResultWriterV2({
+      bucket: props.workBucket,
+      prefix: 'results/copy',
+      writerConfig: COMPACT_JSONL,
+    }),
     maxConcurrency: props.maxConcurrency,
     toleratedFailurePercentage: 0,
     mapExecutionType: sfn.StateMachineType.STANDARD,
     resultPath: '$.results.copy',
   });
-  const copyTask = new tasks.LambdaInvoke(scope, 'CopyBatch', {
-    lambdaFunction: props.copyFn,
-    payloadResponseOnly: true,
-  });
-  copyTask.addRetry(THROTTLE_RETRY);
-  copyMap.itemProcessor(copyTask);
+  copyMap.itemProcessor(batchProcessor(scope, 'Copy', props.copyFn));
   copyMap.next(afterCopy);
 
   const hasCopies = new sfn.Choice(scope, 'HasCopies')
