@@ -23,7 +23,7 @@ const project = new awscdk.AwsCdkConstructLibrary({
   buildWorkflowOptions: {
     preBuildSteps: [{ name: 'Set up uv', uses: 'astral-sh/setup-uv@v6' }],
   },
-  gitignore: ['/lambda/.venv/', '__pycache__/', '.pytest_cache/', 'cdk.out/'],
+  gitignore: ['/lambda/.venv/', '__pycache__/', '.pytest_cache/', 'cdk.out/', '/sar/build/'],
 });
 
 project.npmignore?.exclude(
@@ -36,13 +36,26 @@ project.npmignore?.exclude(
   '.pytest_cache/',
   '/integ/',
   '/docs/',
+  '/sar/',
 );
+
+project.eslint?.addLintPattern('sar');
 
 const lambdaTests = project.addTask('test:lambda', {
   description: 'Run Python Lambda tests',
   exec: 'uv run --directory lambda pytest -q',
 });
 project.testTask.spawn(lambdaTests);
+
+// Serverless Application Repository template, built from the construct; see sar/PUBLISHING.md.
+const sarSynth = project.addTask('sar:synth', {
+  description: 'Build and validate the SAR template in sar/build',
+  steps: [
+    { exec: 'ts-node --project sar/tsconfig.json sar/synth.ts' },
+    { exec: 'uvx cfn-lint --ignore-checks W3005 -- sar/build/lint-template.json' },
+  ],
+});
+project.testTask.spawn(sarSynth);
 
 // Released manually with `npm publish`; bump together with CHANGELOG.md.
 project.package.addVersion('0.1.0');

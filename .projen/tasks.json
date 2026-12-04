@@ -151,6 +151,7 @@
             "src",
             "test",
             "build-tools",
+            "sar",
             "projenrc",
             ".projenrc.ts"
           ],
@@ -247,6 +248,18 @@
       "name": "pre-compile",
       "description": "Prepare the project for compilation"
     },
+    "sar:synth": {
+      "name": "sar:synth",
+      "description": "Build and validate the SAR template in sar/build",
+      "steps": [
+        {
+          "exec": "ts-node --project sar/tsconfig.json sar/synth.ts"
+        },
+        {
+          "exec": "uvx cfn-lint --ignore-checks W3005 -- sar/build/lint-template.json"
+        }
+      ]
+    },
     "test": {
       "name": "test",
       "description": "Run tests",
@@ -264,6 +277,9 @@
         },
         {
           "spawn": "test:lambda"
+        },
+        {
+          "spawn": "sar:synth"
         }
       ]
     },

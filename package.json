@@ -21,6 +21,7 @@
     "post-compile": "projen post-compile",
     "post-upgrade": "projen post-upgrade",
     "pre-compile": "projen pre-compile",
+    "sar:synth": "projen sar:synth",
     "test": "projen test",
     "test:lambda": "projen test:lambda",
     "test:update": "projen test:update",

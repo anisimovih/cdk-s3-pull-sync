@@ -47,6 +47,10 @@ S3-compatible sources (Cloudflare R2, Wasabi, MinIO, Backblaze B2) work through 
 
 Tip: end prefixes with `/`. A prefix `daily` also matches `daily2/`.
 
+## Deploy without CDK
+
+A Serverless Application Repository (SAR) app with the same resources is built from this construct (`sar/`). It is not published yet. See [sar/README.md](sar/README.md) for its parameters.
+
 ## Requirements
 
 - The vendor keys need `s3:ListBucket` on the source bucket (for the source prefix) plus `s3:GetObject` on the objects under it.
@@ -93,7 +97,7 @@ Every run lists both prefixes: about $0.005 per million objects per bucket. In t
 ## Development
 
 ```bash
-npx projen build   # compile, jsii, jest + pytest
+npx projen build   # compile, jsii, jest + pytest, SAR template check
 integ/run.sh       # deploys to your AWS account and runs an end-to-end check
 integ/run.sh destroy
 ```

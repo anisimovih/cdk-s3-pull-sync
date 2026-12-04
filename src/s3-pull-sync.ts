@@ -61,6 +61,8 @@ export interface S3PullSyncProps {
   readonly alertTopic?: sns.ITopic;
   /** Log retention for the Lambda functions. @default RetentionDays.ONE_MONTH */
   readonly logRetention?: logs.RetentionDays;
+  /** Name of the state machine (unique per account and region). @default a name derived from the construct path */
+  readonly stateMachineName?: string;
 }
 
 /** Scheduled, stateless, incremental pull of objects from a key-only-readable bucket into your own bucket. */
@@ -149,7 +151,10 @@ export class S3PullSync extends Construct {
     planFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['s3:ListBucket'],
       resources: [props.target.bucket.bucketArn],
-      conditions: targetPrefix ? { StringLike: { 's3:prefix': [`${targetPrefix}*`] } } : undefined,
+      // No condition for an empty or deploy-time prefix: requests without a prefix carry no s3:prefix key.
+      conditions: targetPrefix && !Token.isUnresolved(targetPrefix)
+        ? { StringLike: { 's3:prefix': [`${targetPrefix}*`] } }
+        : undefined,
     }));
     workBucket.grantPut(planFn, 'runs/*');
     props.target.bucket.grantPut(copyFn, `${targetPrefix}*`);
@@ -166,7 +171,7 @@ export class S3PullSync extends Construct {
     this.alertTopic.grantPublish(reportFn);
 
     const stack = Stack.of(this);
-    const stateMachineName = Names.uniqueResourceName(this, { maxLength: 80 });
+    const stateMachineName = props.stateMachineName ?? Names.uniqueResourceName(this, { maxLength: 80 });
     const stateMachineArn = stack.formatArn({
       service: 'states',
       resource: 'stateMachine',

@@ -294,3 +294,9 @@ test('rejects maxConcurrency outside 1..10000', () => {
   expect(() => synth({ maxConcurrency: 10001 })).toThrow(/maxConcurrency/);
   expect(() => synth({ maxConcurrency: 10000 })).not.toThrow();
 });
+
+test('stateMachineName names the state machine and its execution policy', () => {
+  const template = synth({ stateMachineName: 'vendor-sync' });
+  template.hasResourceProperties('AWS::StepFunctions::StateMachine', { StateMachineName: 'vendor-sync' });
+  expect(JSON.stringify(template.toJSON())).toContain(':execution:vendor-sync/*');
+});

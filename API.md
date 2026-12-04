@@ -342,6 +342,7 @@ const s3PullSyncProps: S3PullSyncProps = { ... }
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.maxConcurrency">maxConcurrency</a></code> | <code>number</code> | Maximum parallel copy batches (1-10000). |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.schedule">schedule</a></code> | <code>aws-cdk-lib.aws_events.Schedule</code> | How often to run. |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.scheduleEnabled">scheduleEnabled</a></code> | <code>boolean</code> | Set to false to create no schedule (start executions yourself). |
+| <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.stateMachineName">stateMachineName</a></code> | <code>string</code> | Name of the state machine (unique per account and region). |
 
 ---
 
@@ -459,6 +460,19 @@ public readonly scheduleEnabled: boolean;
 - *Default:* true
 
 Set to false to create no schedule (start executions yourself).
+
+---
+
+##### `stateMachineName`<sup>Optional</sup> <a name="stateMachineName" id="cdk-s3-pull-sync.S3PullSyncProps.property.stateMachineName"></a>
+
+```typescript
+public readonly stateMachineName: string;
+```
+
+- *Type:* string
+- *Default:* a name derived from the construct path
+
+Name of the state machine (unique per account and region).
 
 ---
 

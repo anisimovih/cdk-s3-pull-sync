@@ -30,6 +30,7 @@ __pycache__/
 .pytest_cache/
 /integ/
 /docs/
+/sar/
 /.gitattributes
 /.projenrc.ts
 /projenrc

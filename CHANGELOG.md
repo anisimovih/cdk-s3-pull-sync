@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Serverless Application Repository template built from the construct (`sar/`), with deploy-time parameters for every option. Not published yet.
+- New optional `stateMachineName` prop.
+- Target `s3:ListBucket` no longer carries an `s3:prefix` condition when the target prefix is a deploy-time token.
+
 ## 0.1.0
 
 - Initial release: `S3PullSync` construct for a scheduled, stateless, incremental one-way pull from a bucket you can only read with access keys (AWS S3 or S3-compatible via `endpointUrl`) into your own bucket.
