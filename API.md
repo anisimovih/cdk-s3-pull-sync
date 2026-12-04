@@ -339,7 +339,7 @@ const s3PullSyncProps: S3PullSyncProps = { ... }
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.copyBatchSize">copyBatchSize</a></code> | <code>number</code> | Keys per copy worker invocation (1-1000). |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.deleteExtraneous">deleteExtraneous</a></code> | <code>boolean</code> | Delete target keys under the target prefix that no longer exist in the source. |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.logRetention">logRetention</a></code> | <code>aws-cdk-lib.aws_logs.RetentionDays</code> | Log retention for the Lambda functions. |
-| <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.maxConcurrency">maxConcurrency</a></code> | <code>number</code> | Maximum parallel copy batches. |
+| <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.maxConcurrency">maxConcurrency</a></code> | <code>number</code> | Maximum parallel copy batches (1-10000). |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.schedule">schedule</a></code> | <code>aws-cdk-lib.aws_events.Schedule</code> | How often to run. |
 | <code><a href="#cdk-s3-pull-sync.S3PullSyncProps.property.scheduleEnabled">scheduleEnabled</a></code> | <code>boolean</code> | Set to false to create no schedule (start executions yourself). |
 
@@ -432,7 +432,7 @@ public readonly maxConcurrency: number;
 - *Type:* number
 - *Default:* 100
 
-Maximum parallel copy batches.
+Maximum parallel copy batches (1-10000).
 
 ---
 
