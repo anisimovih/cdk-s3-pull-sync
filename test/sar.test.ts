@@ -38,13 +38,19 @@ test('exposes the documented parameters', () => {
   const params = synth().toJSON().Parameters;
   expect(Object.keys(params).sort()).toEqual([
     'AlertEmail', 'CopyBatchSize', 'DeleteExtraneous', 'MaxConcurrency', 'ScheduleEnabled', 'ScheduleExpression',
-    'SourceBucket', 'SourceEndpointUrl', 'SourcePrefix', 'SourceRegion', 'SourceSecretArn', 'TargetBucketName',
+    'SourceBucket', 'SourceEndpointUrl', 'SourcePrefix', 'SourceRegion', 'SourceSecretArn', 'SourceSecretKmsKeyArn',
+    'TargetBucketName',
     'TargetPrefix',
   ]);
   expect(params.DeleteExtraneous.Default).toBe('false');
   expect(params.ScheduleEnabled.Default).toBe('true');
-  expect(params.MaxConcurrency).toMatchObject({ Type: 'Number', MinValue: 1, MaxValue: 10000 });
-  expect(params.CopyBatchSize).toMatchObject({ Type: 'Number', MinValue: 1, MaxValue: 1000 });
+  const accepts = (name: string, value: string) => new RegExp(params[name].AllowedPattern).test(value);
+  for (const v of ['1', '100', '9999', '10000']) expect(accepts('MaxConcurrency', v)).toBe(true);
+  for (const v of ['0', '1.5', '10001', '-1', '', '010']) expect(accepts('MaxConcurrency', v)).toBe(false);
+  for (const v of ['1', '25', '999', '1000']) expect(accepts('CopyBatchSize', v)).toBe(true);
+  for (const v of ['0', '2.5', '1001', '']) expect(accepts('CopyBatchSize', v)).toBe(false);
+  expect(params.MaxConcurrency.Default).toBe('100');
+  expect(params.CopyBatchSize.Default).toBe('25');
   for (const required of ['SourceBucket', 'SourceSecretArn', 'TargetBucketName']) {
     expect(params[required].Default).toBeUndefined();
   }
@@ -167,4 +173,29 @@ test('SourceSecretArn requires the complete ARN', () => {
   const pattern = new RegExp(synth().toJSON().Parameters.SourceSecretArn.AllowedPattern);
   expect(pattern.test('arn:aws:secretsmanager:us-east-1:123456789012:secret:vendor-keys-AbCdEf')).toBe(true);
   expect(pattern.test('arn:aws:secretsmanager:us-east-1:123456789012:secret:vendor-keys')).toBe(false);
+});
+
+test('copy tuning parameters are inserted into the definition as numbers', () => {
+  const [machine] = Object.values<any>(synth().findResources('AWS::StepFunctions::StateMachine'));
+  const parts: any[] = machine.Properties.DefinitionString['Fn::Join'][1];
+  for (const name of ['MaxConcurrency', 'CopyBatchSize']) {
+    const i = parts.findIndex((p) => p?.Ref === name);
+    expect(i).toBeGreaterThan(0);
+    expect(parts[i - 1]).toMatch(/:$/);
+  }
+});
+
+test('optional KMS key grants decrypt to the functions that read the secret', () => {
+  const template = synth();
+  template.hasResource('AWS::IAM::Policy', {
+    Condition: 'HasSourceSecretKmsKey',
+    Properties: {
+      PolicyDocument: { Statement: [Match.objectLike({ Action: 'kms:Decrypt', Resource: { Ref: 'SourceSecretKmsKeyArn' } })] },
+      Roles: Match.arrayWith([{ Ref: Match.stringLikeRegexp('^SyncPlanServiceRole') }, { Ref: Match.stringLikeRegexp('^SyncCopyWorkerServiceRole') }]),
+    },
+  });
+  const pattern = new RegExp(template.toJSON().Parameters.SourceSecretKmsKeyArn.AllowedPattern);
+  expect(pattern.test('')).toBe(true);
+  expect(pattern.test('arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab')).toBe(true);
+  expect(pattern.test('alias/my-key')).toBe(false);
 });

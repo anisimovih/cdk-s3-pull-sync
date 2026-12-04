@@ -21,6 +21,7 @@ Full documentation: https://github.com/anisimovih/cdk-s3-pull-sync
 | `TargetBucketName` | required | Bucket in this account to sync into |
 | `SourcePrefix` | empty | Only keys under this prefix are synced. End it with `/` |
 | `TargetPrefix` | empty | Prefix that replaces the source prefix in target keys |
+| `SourceSecretKmsKeyArn` | empty | Customer-managed KMS key ARN of the secret, if it does not use `aws/secretsmanager` |
 | `SourceRegion` | empty (stack region) | Region of the source bucket |
 | `SourceEndpointUrl` | empty (AWS S3) | Endpoint of an S3-compatible store (best effort) |
 | `ScheduleExpression` | `rate(1 hour)` | EventBridge schedule expression |

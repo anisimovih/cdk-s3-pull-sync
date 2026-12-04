@@ -1,4 +1,4 @@
-import { App, CfnCondition, CfnParameter, CfnParameterProps, CliCredentialsStackSynthesizer, Fn, Stack, Validations } from 'aws-cdk-lib';
+import { App, CfnCondition, CfnParameter, CfnParameterProps, CliCredentialsStackSynthesizer, Fn, Stack, Token, Validations } from 'aws-cdk-lib';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -50,11 +50,23 @@ export function buildSarStack(app: App): Stack {
     default: 'false',
     allowedValues: ['true', 'false'],
   });
+  // Strings with integer patterns: a Number parameter accepts decimals, which the state machine rejects.
   const maxConcurrency = param('MaxConcurrency', {
-    type: 'Number', description: 'Maximum parallel copy batches.', default: 100, minValue: 1, maxValue: 10000,
+    description: 'Maximum parallel copy batches (integer 1-10000).',
+    default: '100',
+    allowedPattern: '^([1-9][0-9]{0,3}|10000)$',
+    constraintDescription: 'must be an integer from 1 to 10000',
   });
   const copyBatchSize = param('CopyBatchSize', {
-    type: 'Number', description: 'Keys per copy worker invocation.', default: 25, minValue: 1, maxValue: 1000,
+    description: 'Keys per copy worker invocation (integer 1-1000).',
+    default: '25',
+    allowedPattern: '^([1-9][0-9]{0,2}|1000)$',
+    constraintDescription: 'must be an integer from 1 to 1000',
+  });
+  const sourceSecretKmsKeyArn = param('SourceSecretKmsKeyArn', {
+    description: 'ARN of the customer-managed KMS key encrypting the source secret. Empty for the default aws/secretsmanager key.',
+    default: '',
+    allowedPattern: '^(|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+)$',
   });
   const alertEmail = param('AlertEmail', {
     description: 'Email subscribed to failure alerts (confirm the subscription email). Empty means no subscription.',
@@ -66,6 +78,9 @@ export function buildSarStack(app: App): Stack {
   });
   const scheduleOn = new CfnCondition(stack, 'ScheduleOn', {
     expression: Fn.conditionEquals(scheduleEnabled.valueAsString, 'true'),
+  });
+  const hasSecretKmsKey = new CfnCondition(stack, 'HasSourceSecretKmsKey', {
+    expression: Fn.conditionNot(Fn.conditionEquals(sourceSecretKmsKeyArn.valueAsString, '')),
   });
   const hasAlertEmail = new CfnCondition(stack, 'HasAlertEmail', {
     expression: Fn.conditionNot(Fn.conditionEquals(alertEmail.valueAsString, '')),
@@ -86,8 +101,8 @@ export function buildSarStack(app: App): Stack {
     schedule: events.Schedule.expression(scheduleExpression.valueAsString),
     // Built with the delete path; DeleteExtraneous decides at deploy time whether it is used.
     deleteExtraneous: true,
-    maxConcurrency: maxConcurrency.valueAsNumber,
-    copyBatchSize: copyBatchSize.valueAsNumber,
+    maxConcurrency: Token.asNumber(maxConcurrency.valueAsString),
+    copyBatchSize: Token.asNumber(copyBatchSize.valueAsString),
     // Unique per installation so the app can be deployed several times in one region.
     stateMachineName: Fn.join('-', ['s3-pull-sync', Fn.select(2, Fn.split('/', stack.stackId))]),
   });
@@ -98,6 +113,18 @@ export function buildSarStack(app: App): Stack {
       child.addEnvironment('DELETE_EXTRANEOUS', deleteFlag);
     }
   }
+
+  const kmsPolicy = new iam.Policy(stack, 'SourceSecretKmsDecrypt', {
+    statements: [new iam.PolicyStatement({
+      actions: ['kms:Decrypt'],
+      resources: [sourceSecretKmsKeyArn.valueAsString],
+      conditions: { StringEquals: { 'kms:ViaService': `secretsmanager.${stack.region}.amazonaws.com` } },
+    })],
+  });
+  for (const name of ['Plan', 'CopyWorker']) {
+    kmsPolicy.attachToRole((sync.node.findChild(name) as lambda.Function).role!);
+  }
+  (kmsPolicy.node.defaultChild as iam.CfnPolicy).cfnOptions.condition = hasSecretKmsKey;
 
   const deleteWorker = sync.node.findChild('DeleteWorker') as lambda.Function;
   const deletePolicy = deleteWorker.role!.node.findChild('DefaultPolicy') as iam.Policy;
