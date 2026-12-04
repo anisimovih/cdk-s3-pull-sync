@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Serverless Application Repository template built from the construct (`sar/`), with deploy-time parameters for every option and an optional customer-managed KMS key for the source secret. Not published yet.
 - New optional `stateMachineName` prop.

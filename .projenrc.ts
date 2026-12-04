@@ -58,6 +58,6 @@ const sarSynth = project.addTask('sar:synth', {
 project.testTask.spawn(sarSynth);
 
 // Released manually with `npm publish`; bump together with CHANGELOG.md.
-project.package.addVersion('0.1.0');
+project.package.addVersion('0.2.0');
 
 project.synth();
