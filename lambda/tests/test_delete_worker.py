@@ -10,7 +10,7 @@ def test_deletes_target_keys(aws):
 
     result = delete_worker.handler({"Items": [{"key": "out/a.txt"}, {"key": "out/b.txt"}]}, FakeContext())
 
-    assert result == {"results": [{"key": "out/a.txt", "status": "deleted"}, {"key": "out/b.txt", "status": "deleted"}]}
+    assert result == {"deleted": 2, "failures": []}
     assert aws.list_objects_v2(Bucket="target-bucket").get("KeyCount") == 0
 
 
@@ -23,9 +23,14 @@ def test_maps_per_key_errors():
         Bucket="target-bucket",
         Delete={"Objects": [{"Key": "out/a.txt"}, {"Key": "out/b.txt"}], "Quiet": True},
     )
-    assert result == {
-        "results": [
-            {"key": "out/a.txt", "status": "deleted"},
-            {"key": "out/b.txt", "status": "failed", "error": "AccessDenied: Access Denied"},
-        ]
-    }
+    assert result == {"deleted": 1, "failures": [{"key": "out/b.txt", "error": "AccessDenied: Access Denied"}]}
+
+
+def test_error_strings_are_truncated():
+    fake_response = {"Errors": [{"Key": "out/a.txt", "Code": "InternalError", "Message": "y" * 2000}]}
+    with patch.object(clients.target_s3(), "delete_objects", return_value=fake_response):
+        result = delete_worker.handler({"Items": [{"key": "out/a.txt"}]}, FakeContext())
+
+    [failure] = result["failures"]
+    assert len(failure["error"]) == 500
+    assert failure["error"].startswith("InternalError: yyy")

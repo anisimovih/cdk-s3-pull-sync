@@ -3,6 +3,7 @@ from contextlib import closing
 
 from . import clients
 from .config import Config
+from .errors import truncate_error
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -20,20 +21,21 @@ PRESERVED_HEADERS = (
 
 def handler(event, context):
     cfg = clients.config()
-    results = []
+    copied = deferred = 0
+    failures = []
     for item in event["Items"]:
         key = item["key"]
         if context.get_remaining_time_in_millis() < SAFETY_MS:
-            results.append({"key": key, "status": "deferred"})
+            deferred += 1
             continue
         try:
             copy_object(cfg, key)
         except Exception as error:  # per-key failures are data, retried next run
             logger.exception("Failed to copy %s", key)
-            results.append({"key": key, "status": "failed", "error": f"{type(error).__name__}: {error}"})
+            failures.append({"key": key, "error": truncate_error(f"{type(error).__name__}: {error}")})
         else:
-            results.append({"key": key, "status": "copied"})
-    return {"results": results}
+            copied += 1
+    return {"copied": copied, "deferred": deferred, "failures": failures}
 
 
 def copy_object(cfg: Config, key: str) -> None:

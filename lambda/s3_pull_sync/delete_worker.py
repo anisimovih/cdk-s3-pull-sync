@@ -1,6 +1,7 @@
 import logging
 
 from . import clients
+from .errors import truncate_error
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -13,12 +14,10 @@ def handler(event, context):
         Bucket=cfg.target_bucket,
         Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
     )
-    errors = {e["Key"]: f"{e.get('Code')}: {e.get('Message')}" for e in response.get("Errors", [])}
-    if errors:
-        logger.error("Failed to delete %d of %d keys", len(errors), len(keys))
-    return {
-        "results": [
-            {"key": key, "status": "failed", "error": errors[key]} if key in errors else {"key": key, "status": "deleted"}
-            for key in keys
-        ]
-    }
+    failures = [
+        {"key": e["Key"], "error": truncate_error(f"{e.get('Code')}: {e.get('Message')}")}
+        for e in response.get("Errors", [])
+    ]
+    if failures:
+        logger.error("Failed to delete %d of %d keys, first: %s", len(failures), len(keys), failures[0]["key"])
+    return {"deleted": len(keys) - len(failures), "failures": failures}
