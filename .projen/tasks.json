@@ -255,7 +255,7 @@
           "execArgs": [
             "jest",
             "--passWithNoTests",
-            "--updateSnapshot"
+            "--ci"
           ],
           "receiveArgs": true
         },
@@ -273,6 +273,21 @@
       "steps": [
         {
           "exec": "uv run --directory lambda pytest -q"
+        }
+      ]
+    },
+    "test:update": {
+      "name": "test:update",
+      "description": "Update jest snapshots",
+      "steps": [
+        {
+          "execArgs": [
+            "jest",
+            "--updateSnapshot",
+            "--passWithNoTests",
+            "--ci"
+          ],
+          "receiveArgs": true
         }
       ]
     },
