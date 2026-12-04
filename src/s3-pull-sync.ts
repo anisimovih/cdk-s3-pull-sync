@@ -84,6 +84,10 @@ export class S3PullSync extends Construct {
       throw new Error(`maxConcurrency must be at least 1, got ${maxConcurrency}`);
     }
 
+    if (props.scheduleEnabled === false && props.schedule) {
+      throw new Error('schedule cannot be set when scheduleEnabled is false');
+    }
+
     const sourcePrefix = props.source.prefix ?? '';
     const targetPrefix = props.target.prefix ?? '';
     const deleteExtraneous = props.deleteExtraneous ?? false;
@@ -150,7 +154,9 @@ export class S3PullSync extends Construct {
     if (deleteFn) {
       props.target.bucket.grantDelete(deleteFn, `${targetPrefix}*`);
     }
-    workBucket.grantReadWrite(reportFn);
+    workBucket.grantRead(reportFn, 'results/*');
+    workBucket.grantRead(reportFn, 'runs/*');
+    workBucket.grantPut(reportFn, 'runs/*');
     this.alertTopic.grantPublish(reportFn);
 
     const stack = Stack.of(this);
@@ -169,10 +175,6 @@ export class S3PullSync extends Construct {
       })),
     });
     stateMachine.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['states:StartExecution'],
-      resources: [stateMachineArn],
-    }));
-    stateMachine.addToRolePolicy(new iam.PolicyStatement({
       actions: ['states:DescribeExecution', 'states:StopExecution'],
       resources: [stack.formatArn({
         service: 'states',
@@ -181,7 +183,6 @@ export class S3PullSync extends Construct {
         arnFormat: ArnFormat.COLON_RESOURCE_NAME,
       })],
     }));
-    workBucket.grantReadWrite(stateMachine);
     this.stateMachine = stateMachine;
 
     stateMachine.metricFailed({ period: Duration.minutes(5), statistic: 'Sum' })

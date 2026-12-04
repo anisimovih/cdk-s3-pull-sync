@@ -1,5 +1,6 @@
-import { App, Stack } from 'aws-cdk-lib';
+import { App, Duration, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import * as events from 'aws-cdk-lib/aws-events';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { S3PullSync, S3PullSyncProps } from '../src';
@@ -20,6 +21,28 @@ function synth(overrides: Partial<S3PullSyncProps> = {}): Template {
 function definitionString(template: Template): string {
   const machines = template.findResources('AWS::StepFunctions::StateMachine');
   return JSON.stringify(Object.values(machines)[0].Properties.DefinitionString);
+}
+
+function parseDefinition(template: Template): any {
+  const machines = template.findResources('AWS::StepFunctions::StateMachine');
+  const def = Object.values(machines)[0].Properties.DefinitionString;
+  const text = typeof def === 'string'
+    ? def
+    : def['Fn::Join'][1].map((part: any) => (typeof part === 'string' ? part : '<token>')).join('');
+  return JSON.parse(text);
+}
+
+function policiesFor(template: Template, roleIdPattern: RegExp): any[] {
+  return Object.values(template.findResources('AWS::IAM::Policy'))
+    .filter((r: any) => (r.Properties.Roles ?? []).some((role: any) => roleIdPattern.test(role.Ref ?? '')));
+}
+
+function statements(policies: any[]): any[] {
+  return policies.flatMap((p: any) => [p.Properties.PolicyDocument.Statement].flat());
+}
+
+function actionsOf(statement: any): string[] {
+  return [statement.Action].flat();
 }
 
 function handlers(template: Template): string[] {
@@ -70,6 +93,55 @@ test('state machine uses jsonl item reader, batching and result writer', () => {
   expect(definition).toContain('listExecutions');
 });
 
+test('wires copy, delete and report states', () => {
+  const withDeletes = parseDefinition(synth({ deleteExtraneous: true })).States;
+  expect(withDeletes.Copy.Next).toBe('HasDeletes');
+  expect(parseDefinition(synth()).States.Copy.Next).toBe('Report');
+  expect(withDeletes.Copy.ItemReader.Parameters['Key.$']).toBe('$.plan.copyManifestKey');
+  expect(withDeletes.Copy.ItemReader.ReaderConfig.InputType).toBe('JSONL');
+  expect(withDeletes.Report.Parameters).toMatchObject({
+    'copy.$': '$.results.copy',
+    'delete.$': '$.results.delete',
+    'plan.$': '$.plan',
+  });
+});
+
+test('result writers target the work bucket results prefixes', () => {
+  const states = parseDefinition(synth({ deleteExtraneous: true })).States;
+  expect(states.Copy.ResultWriter.Resource).toMatch(/^arn:.*:states:::s3:putObject$/);
+  expect(states.Copy.ResultWriter.Parameters.Prefix).toBe('results/copy');
+  expect(states.Delete.ResultWriter.Parameters.Prefix).toBe('results/delete');
+});
+
+test('guard overlap retries on throttling', () => {
+  expect(parseDefinition(synth()).States.GuardOverlap.Retry).toEqual([
+    expect.objectContaining({ ErrorEquals: expect.arrayContaining(['Sfn.SfnException']), MaxAttempts: 3 }),
+  ]);
+});
+
+test('state machine policy covers execution guard and work bucket access', () => {
+  const stmts = statements(policiesFor(synth({ deleteExtraneous: true }), /StateMachineRole/));
+  const find = (action: string) => stmts.filter((s) => actionsOf(s).includes(action));
+  expect(find('states:ListExecutions')).toHaveLength(1);
+  expect(JSON.stringify(find('states:ListExecutions')[0].Resource)).toContain('stateMachine');
+  expect(find('states:DescribeExecution').length).toBeGreaterThan(0);
+  expect(JSON.stringify(find('states:StopExecution').map((x) => x.Resource))).toContain(':execution:');
+  expect(find('states:StartExecution').length).toBeGreaterThan(0);
+  expect(find('s3:GetObject').length).toBeGreaterThan(0);
+  expect(find('s3:PutObject').length).toBeGreaterThan(0);
+  expect(find('s3:AbortMultipartUpload').length).toBeGreaterThan(0);
+});
+
+test('report function cannot delete from the work bucket', () => {
+  const stmts = statements(policiesFor(synth(), /SyncReportServiceRole/));
+  const actions = stmts.flatMap(actionsOf);
+  expect(actions).not.toContain('s3:DeleteObject*');
+  expect(actions).toContain('s3:PutObject');
+  const resources = JSON.stringify(stmts.filter((s) => actionsOf(s).some((a) => a.startsWith('s3:'))));
+  expect(resources).toContain('/runs/*');
+  expect(resources).toContain('/results/*');
+});
+
 test('schedules hourly by default and can be disabled', () => {
   synth().hasResourceProperties('AWS::Events::Rule', { ScheduleExpression: 'rate(1 hour)' });
   synth({ scheduleEnabled: false }).resourceCountIs('AWS::Events::Rule', 0);
@@ -87,16 +159,11 @@ test('alarms on failed executions to the alert topic', () => {
 });
 
 test('plan may only list the target prefix', () => {
-  synth().hasResourceProperties('AWS::IAM::Policy', {
-    PolicyDocument: {
-      Statement: Match.arrayWith([
-        Match.objectLike({
-          Action: 's3:ListBucket',
-          Condition: { StringLike: { 's3:prefix': ['vendor/*'] } },
-        }),
-      ]),
-    },
-  });
+  const stmts = statements(policiesFor(synth(), /SyncPlanServiceRole/));
+  expect(stmts).toContainEqual(expect.objectContaining({
+    Action: 's3:ListBucket',
+    Condition: { StringLike: { 's3:prefix': ['vendor/*'] } },
+  }));
 });
 
 test('work bucket blocks public access and expires objects', () => {
@@ -108,4 +175,9 @@ test('work bucket blocks public access and expires objects', () => {
 
 test('rejects invalid batch size', () => {
   expect(() => synth({ copyBatchSize: 0 })).toThrow(/copyBatchSize/);
+});
+
+test('rejects schedule together with scheduleEnabled false', () => {
+  expect(() => synth({ scheduleEnabled: false, schedule: events.Schedule.rate(Duration.hours(2)) }))
+    .toThrow(/scheduleEnabled/);
 });

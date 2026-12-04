@@ -24,6 +24,10 @@ const THROTTLE_RETRY: sfn.RetryProps = {
 };
 
 export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.IChainable {
+  // A library cannot rely on consumer feature flags: DistributedMap only renders
+  // resultWriterV2 when this flag is on, so enable it on the private definition scope.
+  scope.node.setContext('@aws-cdk/aws-stepfunctions:useDistributedMapResultWriterV2', true);
+
   const init = new sfn.Pass(scope, 'Init', {
     result: sfn.Result.fromObject({ copy: null, delete: null }),
     resultPath: '$.results',
@@ -41,6 +45,12 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
     },
     resultSelector: { running: sfn.JsonPath.arrayLength(sfn.JsonPath.listAt('$.Executions')) },
     resultPath: '$.guard',
+  });
+  guard.addRetry({
+    errors: ['Sfn.SfnException', 'States.TaskFailed'],
+    interval: Duration.seconds(2),
+    maxAttempts: 3,
+    backoffRate: 2,
   });
 
   const plan = new tasks.LambdaInvoke(scope, 'Plan', {
@@ -72,7 +82,7 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
         key: sfn.JsonPath.stringAt('$.plan.deleteManifestKey'),
       }),
       itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: 1000 }),
-      resultWriter: new sfn.ResultWriter({ bucket: props.workBucket, prefix: 'results/delete' }),
+      resultWriterV2: new sfn.ResultWriterV2({ bucket: props.workBucket, prefix: 'results/delete' }),
       maxConcurrency: 10,
       toleratedFailurePercentage: 0,
       mapExecutionType: sfn.StateMachineType.STANDARD,
@@ -96,7 +106,7 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
       key: sfn.JsonPath.stringAt('$.plan.copyManifestKey'),
     }),
     itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: props.copyBatchSize }),
-    resultWriter: new sfn.ResultWriter({ bucket: props.workBucket, prefix: 'results/copy' }),
+    resultWriterV2: new sfn.ResultWriterV2({ bucket: props.workBucket, prefix: 'results/copy' }),
     maxConcurrency: props.maxConcurrency,
     toleratedFailurePercentage: 0,
     mapExecutionType: sfn.StateMachineType.STANDARD,
