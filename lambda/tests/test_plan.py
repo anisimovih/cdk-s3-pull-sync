@@ -47,3 +47,22 @@ def test_plan_handles_unicode_keys(aws):
     aws.put_object(Bucket="source-bucket", Key="in/café.txt", Body=b"x")
     plan.handler({"runId": "run-3"}, FakeContext())
     assert read_jsonl(aws, "runs/run-3/copy.jsonl") == [{"key": "in/café.txt", "size": 1}]
+
+
+def test_plan_removes_temp_files_when_listing_fails(aws, monkeypatch, tmp_path):
+    import pytest
+
+    from s3_pull_sync.listing import ListingOrderError
+
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    def broken_listing(*_args, **_kwargs):
+        raise ListingOrderError("out of order")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(plan, "iter_entries", broken_listing)
+
+    with pytest.raises(ListingOrderError):
+        plan.handler({"runId": "run-4"}, FakeContext())
+
+    assert list(tmp_path.iterdir()) == []
