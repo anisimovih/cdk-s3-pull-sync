@@ -195,7 +195,7 @@ describe('distributed maps', () => {
   test('bound batch input size below the state payload limit', () => {
     const s = states();
     expect(s.Copy.ItemBatcher.MaxInputBytesPerBatch).toBe(200 * 1024);
-    expect(s.Delete.ItemBatcher.MaxInputBytesPerBatch).toBe(200 * 1024);
+    expect(s.Delete.ItemBatcher.MaxInputBytesPerBatch).toBe(100 * 1024);
     expect(s.Delete.ItemBatcher.MaxItemsPerBatch).toBe(1000);
   });
 
@@ -219,7 +219,7 @@ describe('distributed maps', () => {
     expect(processor[fallback]).toEqual({
       Type: 'Pass',
       Parameters: {
-        failedBatch: { 'items.$': '$.Items', 'error.$': '$.error.Error', 'cause.$': '$.error.Cause' },
+        failedBatch: { 'items.$': '$.Items', 'error.$': '$.error' },
       },
       End: true,
     });
@@ -244,7 +244,7 @@ test('plan does not retry listing order errors or timeouts', () => {
   const retry: any[] = parseDefinition(synth()).States.Plan.Retry;
   const noRetry = retry.findIndex((r) => r.ErrorEquals.includes('ListingOrderError'));
   const general = retry.findIndex((r) => r.ErrorEquals.includes('States.TaskFailed'));
-  expect(retry[noRetry]).toEqual({ ErrorEquals: ['ListingOrderError'], MaxAttempts: 0 });
+  expect(retry[noRetry]).toEqual({ ErrorEquals: ['ListingOrderError', 'Sandbox.Timedout'], MaxAttempts: 0 });
   expect(retry[general]).toEqual({
     ErrorEquals: ['States.TaskFailed'], IntervalSeconds: 10, MaxAttempts: 2, BackoffRate: 2,
   });

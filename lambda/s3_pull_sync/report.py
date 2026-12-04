@@ -72,7 +72,11 @@ class MapTally:
             return
         failed_batch = output.get("failedBatch")
         if failed_batch is not None:
-            self.add_failed_batch(failed_batch["items"], failed_batch.get("error"), failed_batch.get("cause"))
+            error = failed_batch.get("error")
+            if isinstance(error, dict):  # Catch output: the whole Step Functions error object
+                self.add_failed_batch(failed_batch["items"], error.get("Error"), error.get("Cause"))
+            else:
+                self.add_failed_batch(failed_batch["items"], error, failed_batch.get("cause"))
             return
         for name in self.count_fields:
             self.counts[name] += int(output.get(name, 0))
@@ -80,7 +84,7 @@ class MapTally:
             self.failures.append({"action": self.action, "key": failure["key"], "error": failure.get("error", "")})
 
     def add_failed_batch(self, items: list[dict], error, cause) -> None:
-        message = truncate_error(f"{error}: {cause}")
+        message = truncate_error(f"{error}: {cause}" if cause else str(error))
         for item in items:
             self.failures.append({"action": self.action, "key": item["key"], "error": message})
 

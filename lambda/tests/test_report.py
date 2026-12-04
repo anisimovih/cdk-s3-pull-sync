@@ -256,3 +256,21 @@ def test_alert_message_lists_keys_and_links(aws):
     assert "...and 5 more" in kwargs["Message"]
     assert "s3://work-bucket/runs/run-1/failures.jsonl" in kwargs["Message"]
     assert "console.aws.amazon.com/states/home?region=us-east-1" in kwargs["Message"]
+
+
+def test_failed_batch_error_object_without_cause():
+    from s3_pull_sync.report import MapTally
+
+    tally = MapTally("copy", ("copied", "deferred"))
+    tally.add({"failedBatch": {"items": [{"key": "in/a"}], "error": {"Error": "Sandbox.Timedout"}}})
+
+    assert tally.failures == [{"action": "copy", "key": "in/a", "error": "Sandbox.Timedout"}]
+
+
+def test_failed_batch_error_object_with_cause():
+    from s3_pull_sync.report import MapTally
+
+    tally = MapTally("delete", ("deleted",))
+    tally.add({"failedBatch": {"items": [{"key": "out/a"}], "error": {"Error": "Lambda.Unknown", "Cause": "boom"}}})
+
+    assert tally.failures == [{"action": "delete", "key": "out/a", "error": "Lambda.Unknown: boom"}]

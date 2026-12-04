@@ -23,9 +23,12 @@ def handler(event, context):
     ):
         # List both sides concurrently: each listing fills a small page queue in its own thread
         # while the merge-join below consumes them, so Plan time is the slower listing, not the sum.
-        source = prefetch(iter_entry_pages(clients.source_s3(), cfg.source_bucket, cfg.source_prefix))
-        target = prefetch(iter_entry_pages(clients.target_s3(), cfg.target_bucket, cfg.target_prefix))
-        with closing(source), closing(target):
+        # Build both clients before starting any thread so a setup error cannot orphan a listing thread.
+        source_s3, target_s3 = clients.source_s3(), clients.target_s3()
+        with (
+            closing(prefetch(iter_entry_pages(source_s3, cfg.source_bucket, cfg.source_prefix))) as source,
+            closing(prefetch(iter_entry_pages(target_s3, cfg.target_bucket, cfg.target_prefix))) as target,
+        ):
             for kind, entry in diff(chain.from_iterable(source), chain.from_iterable(target), cfg.delete_extraneous):
                 if kind == "copy":
                     copy_manifest.write({"key": entry.key, "size": entry.size})

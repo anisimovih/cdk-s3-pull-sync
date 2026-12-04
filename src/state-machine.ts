@@ -27,6 +27,8 @@ const THROTTLE_RETRY: sfn.RetryProps = {
 
 /** Keeps a batch under the 256 KiB state payload limit even with 1 KiB keys. */
 const MAX_BATCH_INPUT_BYTES = 200 * 1024;
+/** Delete output repeats each key with an error when the batch fails, so its input gets more headroom. */
+const MAX_DELETE_BATCH_INPUT_BYTES = 100 * 1024;
 
 /** Child execution outputs only, one JSON object per line, so Report can stream them. */
 const COMPACT_JSONL = new sfn.WriterConfig({
@@ -45,8 +47,8 @@ function batchProcessor(scope: Construct, id: string, fn: lambda.IFunction): sfn
     parameters: {
       failedBatch: {
         items: sfn.JsonPath.listAt('$.Items'),
-        error: sfn.JsonPath.stringAt('$.error.Error'),
-        cause: sfn.JsonPath.stringAt('$.error.Cause'),
+        // The whole error object: Cause is not always present and a missing path would fail this state.
+        error: sfn.JsonPath.objectAt('$.error'),
       },
     },
   }), { errors: [sfn.Errors.ALL], resultPath: '$.error' });
@@ -89,8 +91,8 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
     payloadResponseOnly: true,
     resultPath: '$.plan',
   });
-  // A misordered listing will not fix itself and a 15-minute timeout would only repeat.
-  plan.addRetry({ errors: ['ListingOrderError'], maxAttempts: 0 });
+  // A misordered listing will not fix itself and a 15-minute Lambda timeout (Sandbox.Timedout) would only repeat.
+  plan.addRetry({ errors: ['ListingOrderError', 'Sandbox.Timedout'], maxAttempts: 0 });
   plan.addRetry({ errors: [sfn.Errors.TASKS_FAILED], interval: Duration.seconds(10), maxAttempts: 2, backoffRate: 2 });
 
   const report = new tasks.LambdaInvoke(scope, 'Report', {
@@ -113,7 +115,7 @@ export function buildDefinition(scope: Construct, props: DefinitionProps): sfn.I
         bucket: props.workBucket,
         key: sfn.JsonPath.stringAt('$.plan.deleteManifestKey'),
       }),
-      itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: 1000, maxInputBytesPerBatch: MAX_BATCH_INPUT_BYTES }),
+      itemBatcher: new sfn.ItemBatcher({ maxItemsPerBatch: 1000, maxInputBytesPerBatch: MAX_DELETE_BATCH_INPUT_BYTES }),
       resultWriterV2: new sfn.ResultWriterV2({
         bucket: props.workBucket,
         prefix: 'results/delete',
