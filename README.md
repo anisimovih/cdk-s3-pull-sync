@@ -52,7 +52,7 @@ Each run:
 1. Lists the source and target prefixes once and merge-joins them by relative key.
 2. Plans a copy when a key is missing in the target, the sizes differ or the source `LastModified` is newer than the target's. With `deleteExtraneous`, plans a delete for target-only keys.
 3. Copies in parallel batches through a Step Functions Distributed Map. Manifests and results live in a construct-owned work bucket (expired after 14 days).
-4. Writes `runs/<execution>/summary.json` and emails per-key failures through the alert topic.
+4. Writes `runs/<execution>/summary.json` and publishes per-key failures to the alert topic.
 
 No state is stored between runs. A key that fails to copy still differs from the target, so the next run retries it automatically.
 
