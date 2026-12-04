@@ -8,7 +8,6 @@ from .listing import iter_entry_pages, prefetch
 from .manifest import JsonlManifest
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 
 def handler(event, context):

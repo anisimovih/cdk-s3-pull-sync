@@ -4,7 +4,6 @@ from . import clients
 from .errors import truncate_error
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 
 def handler(event, context):

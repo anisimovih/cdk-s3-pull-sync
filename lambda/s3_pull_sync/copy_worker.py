@@ -6,7 +6,6 @@ from .config import Config
 from .errors import truncate_error
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SAFETY_MS = 60_000
 PRESERVED_HEADERS = (
