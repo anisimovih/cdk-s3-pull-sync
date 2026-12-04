@@ -27,6 +27,8 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         run: npm install
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
       - name: build
         run: npx projen build
       - name: Find mutations

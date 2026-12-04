@@ -1,4 +1,4 @@
-import { awscdk } from 'projen';
+import { awscdk, javascript } from 'projen';
 
 const project = new awscdk.AwsCdkConstructLibrary({
   name: 'cdk-s3-pull-sync',
@@ -9,12 +9,19 @@ const project = new awscdk.AwsCdkConstructLibrary({
   license: 'Apache-2.0',
   defaultReleaseBranch: 'main',
   projenrcTs: true,
+  packageManager: javascript.NodePackageManager.NPM,
   cdkVersion: '2.278.0',
   keywords: ['aws', 'cdk', 's3', 'sync', 'replication', 'step-functions', 'serverless'],
   release: false,
   publishToPypi: {
     distName: 'cdk-s3-pull-sync',
     module: 'cdk_s3_pull_sync',
+  },
+  jestOptions: {
+    updateSnapshot: javascript.UpdateSnapshot.NEVER,
+  },
+  buildWorkflowOptions: {
+    preBuildSteps: [{ name: 'Set up uv', uses: 'astral-sh/setup-uv@v6' }],
   },
   gitignore: ['/lambda/.venv/', '__pycache__/', '.pytest_cache/', 'cdk.out/'],
 });
