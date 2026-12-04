@@ -21,6 +21,7 @@
     "post-compile": "projen post-compile",
     "post-upgrade": "projen post-upgrade",
     "pre-compile": "projen pre-compile",
+    "sar:synth": "projen sar:synth",
     "test": "projen test",
     "test:lambda": "projen test:lambda",
     "test:update": "projen test:update",
@@ -82,7 +83,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "jest": {
     "coverageProvider": "v8",
     "testMatch": [

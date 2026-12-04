@@ -34,6 +34,7 @@ jspm_packages/
 __pycache__/
 .pytest_cache/
 cdk.out/
+/sar/build/
 /test-reports/
 junit.xml
 /coverage/
