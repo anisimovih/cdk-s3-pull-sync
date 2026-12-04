@@ -1,9 +1,10 @@
 import json
 import logging
-from collections import Counter
+from contextlib import closing
 
 from . import clients
 from .config import Config
+from .errors import truncate_error
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -17,11 +18,11 @@ def handler(event, context):
     run_id = event["runId"]
     plan = event["plan"]
 
-    copy_results = read_map_results(s3, event.get("copy"))
-    delete_results = read_map_results(s3, event.get("delete"))
-    copy_counts = Counter(r["status"] for r in copy_results)
-    delete_counts = Counter(r["status"] for r in delete_results)
-    failures = [r for r in copy_results + delete_results if r["status"] == "failed"]
+    copy = MapTally("copy", ("copied", "deferred"))
+    delete = MapTally("delete", ("deleted",))
+    read_map_results(s3, event.get("copy"), copy)
+    read_map_results(s3, event.get("delete"), delete)
+    failures = copy.failures + delete.failures
 
     failures_uri = None
     if failures:
@@ -36,11 +37,11 @@ def handler(event, context):
 
     summary = {
         "planned": {"copy": plan["copyCount"], "delete": plan["deleteCount"]},
-        "copied": copy_counts["copied"],
-        "deferred": copy_counts["deferred"],
-        "failed": copy_counts["failed"],
-        "deleted": delete_counts["deleted"],
-        "deleteFailed": delete_counts["failed"],
+        "copied": copy.counts["copied"],
+        "deferred": copy.counts["deferred"],
+        "failed": len(copy.failures),
+        "deleted": delete.counts["deleted"],
+        "deleteFailed": len(delete.failures),
         "executionArn": event["executionArn"],
         "failuresUri": failures_uri,
     }
@@ -57,17 +58,66 @@ def handler(event, context):
     return summary
 
 
-def read_map_results(s3, map_output) -> list[dict]:
+class MapTally:
+    """Aggregated counts and per-key failures of one Distributed Map run."""
+
+    def __init__(self, action: str, count_fields: tuple[str, ...]):
+        self.action = action
+        self.count_fields = count_fields
+        self.counts = {name: 0 for name in count_fields}
+        self.failures: list[dict] = []
+
+    def add(self, output) -> None:
+        if not isinstance(output, dict):
+            logger.warning("Ignoring unrecognized %s map result: %r", self.action, output)
+            return
+        failed_batch = output.get("failedBatch")
+        if failed_batch is not None:
+            self.add_failed_batch(failed_batch["items"], failed_batch.get("error"), failed_batch.get("cause"))
+            return
+        for name in self.count_fields:
+            self.counts[name] += int(output.get(name, 0))
+        for failure in output.get("failures", []):
+            self.failures.append({"action": self.action, "key": failure["key"], "error": failure.get("error", "")})
+
+    def add_failed_batch(self, items: list[dict], error, cause) -> None:
+        message = truncate_error(f"{error}: {cause}")
+        for item in items:
+            self.failures.append({"action": self.action, "key": item["key"], "error": message})
+
+
+def read_map_results(s3, map_output, tally: MapTally) -> None:
+    """Stream ResultWriter JSONL files line by line so only failures are held in memory.
+
+    Each line should be one child execution output (COMPACT). Tolerates a line that is a JSON string
+    holding the output and the non-COMPACT shape with an "Output" field.
+    """
     if not map_output:
-        return []
+        return
     details = map_output["ResultWriterDetails"]
     manifest = json.loads(s3.get_object(Bucket=details["Bucket"], Key=details["Key"])["Body"].read())
-    results: list[dict] = []
-    for result_file in manifest["ResultFiles"].get("SUCCEEDED", []):
-        executions = json.loads(s3.get_object(Bucket=manifest["DestinationBucket"], Key=result_file["Key"])["Body"].read())
-        for execution in executions:
-            results.extend(json.loads(execution["Output"])["results"])
-    return results
+    result_files = manifest.get("ResultFiles", {})
+    for status in ("SUCCEEDED", "FAILED"):
+        for result_file in result_files.get(status) or []:
+            body = s3.get_object(Bucket=manifest["DestinationBucket"], Key=result_file["Key"])["Body"]
+            with closing(body):
+                for line in body.iter_lines():
+                    if line.strip():
+                        tally.add(parse_result_line(line))
+
+
+def parse_result_line(line: bytes):
+    value = json.loads(line)
+    if isinstance(value, str):
+        value = json.loads(value)
+    if isinstance(value, dict) and "Output" in value:
+        output = value["Output"]
+        return json.loads(output) if isinstance(output, str) else output
+    if isinstance(value, dict) and "Error" in value and "Input" in value:
+        # A failed child execution in the non-COMPACT shape: every key of its batch failed.
+        batch = json.loads(value["Input"]) if isinstance(value["Input"], str) else value["Input"]
+        return {"failedBatch": {"items": batch.get("Items", []), "error": value["Error"], "cause": value.get("Cause")}}
+    return value
 
 
 def publish_alert(cfg: Config, summary: dict, failures: list[dict]) -> None:
