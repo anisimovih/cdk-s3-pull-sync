@@ -44,4 +44,7 @@ const lambdaTests = project.addTask('test:lambda', {
 });
 project.testTask.spawn(lambdaTests);
 
+// Released manually with `npm publish`; bump together with CHANGELOG.md.
+project.package.addVersion('0.1.0');
+
 project.synth();
